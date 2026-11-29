@@ -117,6 +117,7 @@ public static void main(String[] args) {
         String tableName = text(body.get("table_name")).trim();
         String username = text(body.get("username")).trim();
         String password = text(body.get("password"));
+        String usersession = text(body.get("usersession")).trim();
 
            System.out.println("login school_code raw=[" + body.get("school_code") + "] table=[" + body.get("table_name") + "]");
 
@@ -211,7 +212,7 @@ public static void main(String[] args) {
             }
 
             // 5. Correct: clear the failed attempts and return the database details.
-            run(c, "UPDATE " + tableName + " SET failed_attempts = 0, locked_until = NULL" + where, username);
+            runUpdate(c, "UPDATE " + tableName + " SET failed_attempts = 0, locked_until = NULL, last_logIn = NOW(), user_session = ?" + where, usersession, username);
 
             ctx.json(Map.of(
                     "db_url", dbUrl,
@@ -357,6 +358,15 @@ public static void main(String[] args) {
             
             ps.setObject(1, password);
             ps.setObject(2, username);
+            ps.executeUpdate();
+        }
+    }
+
+    private static void runUpdate(Connection c, String sql, String session, String username) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement(sql)) {
+            
+            ps.setObject(1, session);
+            ps.setObject(2, username);            
             ps.executeUpdate();
         }
     }
