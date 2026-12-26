@@ -4,6 +4,8 @@ import io.javalin.Javalin;
 import io.javalin.http.Context;
 import org.mindrot.jbcrypt.BCrypt;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -40,7 +42,7 @@ public static void main(String[] args) {
     System.out.println("BUILD marker 2026-10-26-a");
 
     // Stop with a clear message if a setting is missing.
-    for (String name : new String[]{"DB_BASE_URL", "DB_USER", "DB_PASS", "REGISTRY_DB_URL", "REGISTRY_DB_USER", "REGISTRY_DB_PASS"}) {
+    for (String name : new String[]{"DB_BASE_URL", "DB_USER", "DB_PASS", "REGISTRY_DB_URL", "REGISTRY_DB_USER", "REGISTRY_DB_PASS", "TOOL_KEY"}) {
         env(name);
     }
 
@@ -53,6 +55,7 @@ public static void main(String[] args) {
     app.post("/school", Main::school);
     app.post("/login", Main::login);
     app.post("/resetpass", Main::resetpass);
+    app.post("/toolcredentials", Main::toolCredentials);
 
 
     // Never show database error details to the app.
@@ -317,6 +320,45 @@ public static void main(String[] args) {
                     "db_user", env("DB_USER"),
                     "db_password", env("DB_PASS"),
                     "school", school == null ? "" : school.trim()));
+        }
+    }
+
+    /** For the password reset tool: no login, only a shared key. Returns the school's database details. */
+    private static void toolCredentials(Context ctx) throws SQLException {
+        System.out.println("toolcredentials hit");
+        ctx.header("Cache-Control", "no-store");
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> body = ctx.bodyAsClass(Map.class);
+        String toolKey = text(body.get("tool_key"));
+        String schoolCode = text(body.get("school_code")).trim().toLowerCase();
+
+        // Constant-time comparison, so the key can't be guessed from response timing.
+        boolean keyOk = MessageDigest.isEqual(
+                toolKey.getBytes(StandardCharsets.UTF_8),
+                env("TOOL_KEY").getBytes(StandardCharsets.UTF_8));
+        if (!keyOk) {
+            fail(ctx, 401, "Not authorised.");
+            return;
+        }
+
+        if (!CODE.matcher(schoolCode).matches()) {
+            fail(ctx, 400, "Invalid school code.");
+            return;
+        }
+
+        String dbUrl = env("DB_BASE_URL") + "/" + schoolCode + "?sslmode=require&prepareThreshold=0";
+
+        try (Connection c = connectToSchool(dbUrl)) {
+            if (c == null) {
+                fail(ctx, 404, "School code not found.");
+                return;
+            }
+            ctx.json(Map.of(
+                    "db_url", dbUrl,
+                    "db_user", env("DB_USER"),
+                    "db_password", env("DB_PASS"),
+                    "school", schoolCode));
         }
     }
 
